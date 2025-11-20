@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Math Worm</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+<style>
+html, body {
+    margin:0; padding:0; height:100%; width:100%;
+    font-family: Arial, sans-serif;
+    overflow:hidden;
+}
+#gameCanvas {
+    display:none;
+    width:100%;
+    height:100%;
+}
+#mainMenu {
+    position:absolute;
+    top: 50%; left:50%;
+    transform:translate(-50%,-50%);
+    width:90%;
+    max-width:380px;
+    background: rgba(204,229,255,0.95);
+    padding:20px;
+    border-radius:15px;
+    box-shadow:0 4px 12px rgba(0,0,0,0.3);
+    text-align:center;
+    z-index:100;
+}
+#mainMenu h1 { margin-bottom:10px; font-size:1.5rem; }
+#mainMenu p { font-size:0.9rem; }
+#enemySelection img {
+    width:70px;
+    height:70px;
+    margin:5px;
+    border:2px solid transparent;
+    cursor:pointer;
+    border-radius:10px;
+}
+#enemySelection img.selected { border-color:red; }
+#difficultySelection { display:flex; justify-content:center; margin-top:10px; flex-wrap: wrap;}
+#difficultySelection button {
+    margin:5px; flex:1;
+}
+#questionPanel {
+    position:absolute;
+    bottom:10px;
+    left:50%;
+    transform:translateX(-50%);
+    width:90%;
+    max-width:300px;
+    background: rgba(204,229,255,0.75);
+    padding:15px;
+    border-radius:10px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    text-align:center;
+    z-index:10;
+    display:none;
+    backdrop-filter: blur(5px);
+}
+#questionPanel input { width:100px; margin-bottom:8px; }
+#questionPanel .btn { width:120px; }
+#timer { font-weight:bold; margin-bottom:5px; }
+@media (max-width: 500px) {
+    #enemySelection { flex-wrap: wrap; justify-content: center; }
+    #difficultySelection { flex-direction: column; }
+    #difficultySelection button { margin-bottom:8px; width:100%; }
+    #mainMenu h1 { font-size:1.3rem; }
+    #mainMenu p { font-size:0.8rem; }
+    #enemySelection img { width:60px; height:60px; margin:4px; }
+}
+</style>
+</head>
+<body>
+
+<div id="mainMenu">
+    <h1>S-Worm Battle</h1>
+    <p>Instructions:<br>
+    Solve math questions to attack your enemy. Correct answers reduce enemy HP. Wrong answers reduce your HP.<br>
+    Questions include Basic, Algebra, Statistics, and Calculus.</p>
+    <h5>Select Enemy:</h5>
+    <div id="enemySelection" class="d-flex justify-content-center">
+        <img src="monster.png" alt="Monster" data-src="monster.png">
+        <img src="enemy2.png" alt="Enemy2" data-src="enemy2.png">
+        <img src="enemy3.png" alt="Enemy3" data-src="enemy3.png">
+    </div>
+    <h5>Select Difficulty:</h5>
+    <div id="difficultySelection">
+        <button class="btn btn-secondary" data-time="0">Easy</button>
+        <button class="btn btn-warning" data-time="30">Medium</button>
+        <button class="btn btn-danger" data-time="10">Hard</button>
+    </div>
+    <button id="startBtn" class="btn btn-success mt-3">Start Game</button>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="questionPanel">
+  <div id="timer">Timer: --</div>
+  <div id="questionText" class="mb-2">Question appears here</div>
+  <input type="number" id="answerInput" class="form-control mx-auto">
+  <button id="submitBtn" class="btn btn-primary btn-sm mt-2">Submit Answer</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const bgImg = new Image();
+bgImg.src = "math.jpg";
+let bgLoaded=false;
+bgImg.onload=()=>{bgLoaded=true; resizeCanvas();}
+
+let playerHP=50, enemyHP=50;
+const MAX_HP=50;
+let animPhase=0;
+let currentQuestion={};
+let PLAYER_X, ENEMY_X, PLAYER_Y, ENEMY_Y;
+const WORM_BASE_WIDTH=200;
+let playerImgLoaded=false, enemyImgLoaded=false;
+let selectedEnemy="monster.png";
+let questionTime=0, timerInterval=null;
+
+const playerImg = new Image();
+playerImg.src="playerWorm.png";
+playerImg.onload=()=>{playerImgLoaded=true; resizeCanvas();}
+
+let enemyImg=new Image();
+
+function resizeCanvas(){
+    canvas.width=window.innerWidth;
+    canvas.height=window.innerHeight;
+    PLAYER_X=canvas.width/3;
+    ENEMY_X=canvas.width*2/3;
+    if(playerImgLoaded) PLAYER_Y=canvas.height/2 - (playerImg.height/playerImg.width*WORM_BASE_WIDTH)/2;
+    if(enemyImgLoaded) ENEMY_Y=canvas.height/2 - (enemyImg.height/enemyImg.width*WORM_BASE_WIDTH)/2;
+}
+window.addEventListener("resize", resizeCanvas);
+
+let flashTimer=0, flashTarget=null, collisionAnim={ type:null, progress:0 };
+
+function drawHealthBar(x,y,hp,isEnemy=false){
+    const barWidth=150, barHeight=15;
+    ctx.fillStyle="#000"; ctx.fillRect(x-barWidth/2-1,y-21,barWidth+2,barHeight+2);
+    if(!isEnemy){
+        ctx.fillStyle="#ff6666"; ctx.fillRect(x-barWidth/2,y-20,barWidth,barHeight);
+        ctx.fillStyle="#4CAF50"; ctx.fillRect(x-barWidth/2,y-20,barWidth*(hp/MAX_HP),barHeight);
+    } else{
+        ctx.fillStyle="#000"; ctx.fillRect(x-barWidth/2,y-20,barWidth,barHeight);
+        ctx.fillStyle="#ef5350"; ctx.fillRect(x-barWidth/2,y-20,barWidth*(hp/MAX_HP),barHeight);
+    }
+    ctx.strokeStyle="#000"; ctx.strokeRect(x-barWidth/2,y-20,barWidth,barHeight);
+}
+
+function animate(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    if(bgLoaded) ctx.drawImage(bgImg,0,0,canvas.width,canvas.height);
+    else {ctx.fillStyle="#e8f5d9"; ctx.fillRect(0,0,canvas.width,canvas.height);}
+    animPhase+=0.05; let sway=Math.sin(animPhase)*5;
+    let playerHeight = playerImgLoaded ? playerImg.height/playerImg.width*WORM_BASE_WIDTH : 50;
+    let enemyHeight = enemyImgLoaded ? enemyImg.height/enemyImg.width*WORM_BASE_WIDTH : 50;
+    let playerX=PLAYER_X-WORM_BASE_WIDTH/2, enemyX=ENEMY_X-WORM_BASE_WIDTH/2;
+    let playerY=PLAYER_Y+sway, enemyY=ENEMY_Y+sway;
+
+    if(collisionAnim.type==="playerAttack"){
+        let offset=Math.sin(collisionAnim.progress*Math.PI)*50;
+        playerX+=offset; enemyX+=offset/2; enemyY-=offset/5;
+    } else if(collisionAnim.type==="enemyAttack"){
+        let offset=Math.sin(collisionAnim.progress*Math.PI)*50;
+        enemyX-=offset; playerX-=offset/2; playerY-=offset/5;
+    }
+
+    drawHealthBar(PLAYER_X,PLAYER_Y,playerHP,false);
+    drawHealthBar(ENEMY_X,ENEMY_Y,enemyHP,true);
+
+    if(flashTarget===PLAYER_X && flashTimer>0) ctx.filter="brightness(1.5)";
+    if(playerImgLoaded) ctx.drawImage(playerImg,playerX,playerY,WORM_BASE_WIDTH,playerHeight);
+    ctx.filter="none";
+
+    if(flashTarget===ENEMY_X && flashTimer>0) ctx.filter="brightness(1.5)";
+    if(enemyImgLoaded) ctx.drawImage(enemyImg,enemyX,enemyY,WORM_BASE_WIDTH,enemyHeight);
+    ctx.filter="none";
+
+    if(collisionAnim.type){
+        collisionAnim.progress+=0.1;
+        if(collisionAnim.progress>=1){ collisionAnim.type=null; collisionAnim.progress=0; }
+    }
+
+    if(flashTimer>0){ flashTimer--; if(flashTimer===0) flashTarget=null; }
+
+    requestAnimationFrame(animate);
+}
+
+function nextQuestion(){
+    if(timerInterval) clearInterval(timerInterval);
+    const types=["Basic","Algebra","Statistics","Calculus"];
+    const qtype=types[Math.floor(Math.random()*types.length)];
+    let hpReduce,text,answer;
+    if(qtype=="Basic"){ let a=Math.floor(Math.random()*20)+1; let b=Math.floor(Math.random()*20)+1;
+        let ops=["+","-","*"]; let op=ops[Math.floor(Math.random()*ops.length)];
+        answer=(op=="+")? a+b : (op=="-")? a-b : a*b;
+        hpReduce=1; text=`${a} ${op} ${b}`;
+    } else if(qtype=="Algebra"){ let x=Math.floor(Math.random()*20)+1; let b=Math.floor(Math.random()*10)+1;
+        let ops=["+","-","*","/"]; let op=ops[Math.floor(Math.random()*ops.length)];
+        if(op=="+"){ answer=x; text=`x + ${b} = ${x+b}`; } 
+        else if(op=="-"){ answer=x; text=`x - ${b} = ${x-b}`; } 
+        else if(op=="*"){ answer=x; text=`x * ${b} = ${x*b}`; } 
+        else { answer=x; text=`x / ${b} = ${(x/b).toFixed(2)}`; }
+        hpReduce=5;
+    } else if(qtype=="Statistics"){ let nums=[]; for(let i=0;i<5;i++) nums.push(Math.floor(Math.random()*10)+1);
+        answer=nums.reduce((a,b)=>a+b)/nums.length; hpReduce=3; text=`Mean of [${nums.join(",")}]`;
+    } else if(qtype=="Calculus"){ let n=Math.floor(Math.random()*5)+2; answer=n; hpReduce=8; text=`d/dx of ${n}x = ?`;}
+
+    currentQuestion={text:text, answer:answer, hp:hpReduce};
+    document.getElementById("questionText").innerText=`(${qtype}) ${text} = ?  (HP Reduce: ${hpReduce})`;
+    document.getElementById("answerInput").value="";
+
+    if(questionTime>0){
+        let remaining=questionTime;
+        document.getElementById("timer").innerText=`Timer: ${remaining}s`;
+        timerInterval=setInterval(()=>{
+            remaining--;
+            document.getElementById("timer").innerText=`Timer: ${remaining}s`;
+            if(remaining<=0){
+                clearInterval(timerInterval);
+                playerHP-=hpReduce;
+                flashTarget=PLAYER_X;
+                flashTimer=6;
+                collisionAnim.type="enemyAttack";
+                collisionAnim.progress=0;
+                alert(`Time's up! You lose ${hpReduce} HP`);
+                checkEndGame();
+                nextQuestion();
+            }
+        },1000);
+    } else document.getElementById("timer").innerText="Timer: --";
+}
+
+function checkEndGame(){
+    if(playerHP<=0){ alert("You lost!"); playerHP=0; endGame(); return true;}
+    if(enemyHP<=0){ 
+        let again = confirm("You won! Try again? Cancel to return to main menu."); 
+        if(again){ startGame(); } else { endGame(); }
+        return true;
+    }
+    return false;
+}
+
+document.getElementById("submitBtn").addEventListener("click", ()=>{
+    if(timerInterval) clearInterval(timerInterval);
+    let val=parseFloat(document.getElementById("answerInput").value);
+    if(isNaN(val)){ alert("Enter a valid number!"); return; }
+    let hpReduce=currentQuestion.hp;
+    if(Math.abs(val-currentQuestion.answer)<0.001){
+        enemyHP-=hpReduce;
+        flashTarget=ENEMY_X; flashTimer=6;
+        collisionAnim.type="playerAttack"; collisionAnim.progress=0;
+        alert(`Correct! Enemy loses ${hpReduce} HP`);
+    } else{
+        playerHP-=hpReduce;
+        flashTarget=PLAYER_X; flashTimer=6;
+        collisionAnim.type="enemyAttack"; collisionAnim.progress=0;
+        alert(`Wrong! You lose ${hpReduce} HP. Correct answer: ${currentQuestion.answer}`);
+    }
+    if(!checkEndGame()) nextQuestion();
+});
+
+document.querySelectorAll("#enemySelection img").forEach(img=>{
+    img.addEventListener("click", ()=>{
+        document.querySelectorAll("#enemySelection img").forEach(i=>i.classList.remove("selected"));
+        img.classList.add("selected");
+        selectedEnemy=img.dataset.src;
+        enemyImgLoaded=false;
+        enemyImg.src=selectedEnemy;
+        enemyImg.onload=()=>{ enemyImgLoaded=true; resizeCanvas();}
+    });
+});
+
+document.querySelectorAll("#difficultySelection button").forEach(btn=>{
+    btn.addEventListener("click", ()=>{
+        document.querySelectorAll("#difficultySelection button").forEach(b=>b.classList.remove("active"));
+        btn.classList.add("active");
+        questionTime=parseInt(btn.dataset.time);
+    });
+});
+
+function startGame(){
+    playerHP=MAX_HP; enemyHP=MAX_HP;
+    document.getElementById("mainMenu").style.display="none";
+    canvas.style.display="block";
+    document.getElementById("questionPanel").style.display="block";
+    resizeCanvas();
+    animate();
+    nextQuestion();
+}
+
+function endGame(){
+    document.getElementById("mainMenu").style.display="block";
+    canvas.style.display="none";
+    document.getElementById("questionPanel").style.display="none";
+}
+
+document.getElementById("startBtn").addEventListener("click", ()=>{
+    if(!enemyImgLoaded){ alert("Loading enemy image, please wait!"); return;}
+    if(!document.querySelector("#difficultySelection button.active")){ alert("Select difficulty first!"); return;}
+    startGame();
+});
+</script>
+</body>
+</html>
